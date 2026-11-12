@@ -26,17 +26,14 @@ class ClientResponse:
 
     def _decode(self, data):
         c_encoding = self._get_header("content-encoding", None)
-        if c_encoding in ("gzip", "deflate", "gzip,deflate"):
+        if c_encoding in ("gzip", "deflate"):
             try:
                 import deflate
                 import io
 
-                if c_encoding == "deflate":
-                    with deflate.DeflateIO(io.BytesIO(data), deflate.ZLIB) as d:
-                        return d.read()
-                elif c_encoding == "gzip":
-                    with deflate.DeflateIO(io.BytesIO(data), deflate.GZIP, 15) as d:
-                        return d.read()
+                method = deflate.ZLIB if c_encoding == "deflate" else deflate.GZIP
+                with deflate.DeflateIO(io.BytesIO(data), method) as d:
+                    return d.read()
             except ImportError:
                 print("WARNING: deflate module required")
         return data
@@ -53,7 +50,7 @@ class ClientResponse:
         return _json.loads(await self.read(int(self._get_header("content-length", -1))))
 
     def __repr__(self):
-        return "<ClientResponse %d %s>" % (self.status, self.headers)
+        return "<{} {} {}>".format(self.__class__.__name__, self.status, self.headers)
 
 
 class ChunkedClientResponse(ClientResponse):
@@ -79,7 +76,7 @@ class ChunkedClientResponse(ClientResponse):
         return self._decode(data)
 
     def __repr__(self):
-        return "<ChunkedClientResponse %d %s>" % (self.status, self.headers)
+        return "<{} {} {}>".format(self.__class__.__name__, self.status, self.headers)
 
 
 class _RequestContextManager:
@@ -132,16 +129,12 @@ class ClientSession:
                 elif lowerl.startswith(b"location:"):
                     url = line.rstrip().split(None, 1)[1].decode()
 
-            if 301 <= status <= 303:
-                redir_cnt += 1
-                await reader.aclose()
-                continue
-            break
+            if status < 301 or status > 303:
+                break
+            redir_cnt += 1
+            await reader.aclose()
 
-        if chunked:
-            resp = ChunkedClientResponse(reader)
-        else:
-            resp = ClientResponse(reader)
+        resp = ChunkedClientResponse(reader) if chunked else ClientResponse(reader)
         resp.status = status
         resp.headers = _headers
         resp.url = url
@@ -220,19 +213,15 @@ class ClientSession:
                 data = data.encode()
 
             headers.update(**{"Content-Length": len(data)})
-            query = b"""%s /%s %s\r\n%s\r\n%s""" % (
+            query = b"""%s /%s %s\r\n%s\r\n\r\n%s""" % (
                 method,
                 path,
                 version,
-                "\r\n".join(f"{k}: {v}" for k, v in headers.items()) + "\r\n",
+                "\r\n".join(f"{k}: {v}" for k, v in headers.items()),
                 data,
             )
-        if not is_handshake:
-            await writer.awrite(query)
-            return reader
-        else:
-            await writer.awrite(query)
-            return reader, writer
+        await writer.awrite(query)
+        return (reader, writer) if is_handshake else reader
 
     def request(self, method, url, data=None, json=None, ssl=None, params=None, headers={}):
         return _RequestContextManager(
