@@ -25,11 +25,9 @@ def urlparse(uri):
         path = match.group(4)
 
         if protocol == "wss":
-            if port is None:
-                port = 443
+            port = 443 if port is None else port
         elif protocol == "ws":
-            if port is None:
-                port = 80
+            port = 80 if port is None else port
         else:
             raise ValueError("Scheme {} is invalid".format(protocol))
 
@@ -66,13 +64,13 @@ class WebSocketClient:
         uri = urlparse(uri)
         assert uri
         if uri.protocol == "wss":
-            if not ssl:
+            if ssl is None:
                 ssl = True
         await self.handshake(uri, ssl, handshake_request)
 
     @classmethod
     def _parse_frame_header(cls, header):
-        byte1, byte2 = struct.unpack("!BB", header)
+        byte1, byte2 = struct.unpack("BB", header)
 
         # Byte 1: FIN(1) _(1) _(1) _(1) OPCODE(4)
         fin = bool(byte1 & 0x80)
@@ -85,17 +83,16 @@ class WebSocketClient:
         return fin, opcode, mask, length
 
     def _process_websocket_frame(self, opcode, payload):
-        if opcode == self.TEXT:
-            payload = str(payload, "utf-8")
-        elif opcode == self.BINARY:
-            pass
-        elif opcode == self.CLOSE:
+        if opcode == self.CLOSE:
             # raise OSError(32, "Websocket connection closed")
             return opcode, payload
-        elif opcode == self.PING:
+        if opcode == self.PING:
             return self.PONG, payload
-        elif opcode == self.PONG:  # pragma: no branch
+        if opcode == self.PONG:  # pragma: no branch
             return None, None
+        if opcode == self.TEXT:
+            payload = str(payload, "utf-8")
+        # self.BINARY is a no-op.
         return None, payload
 
     @classmethod
@@ -116,7 +113,7 @@ class WebSocketClient:
 
         if length < 126:  # 126 is magic value to use 2-byte length header
             byte2 |= length
-            frame = struct.pack("!BB", byte1, byte2)
+            frame = struct.pack("BB", byte1, byte2)
 
         elif length < (1 << 16):  # Length fits in 2-bytes
             byte2 |= 126  # Magic code
