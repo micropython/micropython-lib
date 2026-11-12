@@ -3,21 +3,11 @@ import os
 import random
 import shutil
 
-_ascii_letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_ASCII_LETTERS = const("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
 def _get_candidate_name(size=8):
-    return "".join(random.choice(_ascii_letters) for _ in range(size))
-
-
-def _sanitize_inputs(suffix, prefix, dir):
-    if dir is None:
-        dir = "/tmp"
-    if suffix is None:
-        suffix = ""
-    if prefix is None:
-        prefix = ""
-    return suffix, prefix, dir
+    return "".join(random.choice(_ASCII_LETTERS) for _ in range(size))
 
 
 def _try(action, *args, **kwargs):
@@ -31,7 +21,7 @@ def _try(action, *args, **kwargs):
 
 
 def mkdtemp(suffix=None, prefix=None, dir=None):
-    suffix, prefix, dir = _sanitize_inputs(suffix, prefix, dir)
+    suffix, prefix, dir = suffix or "", prefix or "", "/tmp" if dir is None else dir
 
     _try(os.mkdir, dir)
 
