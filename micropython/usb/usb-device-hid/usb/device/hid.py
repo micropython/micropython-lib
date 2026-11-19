@@ -92,7 +92,8 @@ class HIDInterface(Interface):
         self.report_descriptor = report_descriptor
         self.extra_descriptors = extra_descriptors
         self._set_report_buf = set_report_buf
-        self.protocol = protocol
+        self.interface_protocol = protocol  # descriptor value, constant
+        self.report_protocol = 1  # runtime mode: 0 boot, 1 report (HID 1.11 F.5)
         self.interface_str = interface_str
         self.interval_ms = interval_ms
 
@@ -138,9 +139,9 @@ class HIDInterface(Interface):
             1,
             _INTERFACE_CLASS,
             _INTERFACE_SUBCLASS_NONE
-            if self.protocol == _INTERFACE_PROTOCOL_NONE
+            if self.interface_protocol == _INTERFACE_PROTOCOL_NONE
             else _INTERFACE_SUBCLASS_BOOT,
-            self.protocol,
+            self.interface_protocol,
             len(strs) if self.interface_str else 0,
         )
 
@@ -162,7 +163,7 @@ class HIDInterface(Interface):
         # 0 for boot protocol, 1 for report protocol
         # According to Device Class Definition for Human Interface Devices (HID) v1.11
         # Appendix F.5, the device comes up in non-boot mode by default.
-        self.protocol = 1
+        self.report_protocol = 1
 
     def num_eps(self):
         return 1
@@ -212,7 +213,7 @@ class HIDInterface(Interface):
                         return self.get_hid_descriptor()
                     if desc_type == _DESC_REPORT_TYPE:
                         # Reset to report protocol when report descriptor is requested
-                        self.protocol = 1
+                        self.report_protocol = 1
                         return self.report_descriptor
             elif req_type == _REQ_TYPE_CLASS:
                 # HID Spec p50: 7.2 Class-Specific Requests
@@ -222,7 +223,7 @@ class HIDInterface(Interface):
                 if bRequest == _REQ_CONTROL_GET_IDLE:
                     return bytes([self.idle_rate])
                 if bRequest == _REQ_CONTROL_GET_PROTOCOL:
-                    return bytes([self.protocol])
+                    return bytes([self.report_protocol])
                 if bRequest in (_REQ_CONTROL_SET_IDLE, _REQ_CONTROL_SET_PROTOCOL):
                     return True
                 if bRequest == _REQ_CONTROL_SET_REPORT:
@@ -234,7 +235,7 @@ class HIDInterface(Interface):
                 if bRequest == _REQ_CONTROL_SET_IDLE:
                     self.idle_rate = wValue >> 8
                 elif bRequest == _REQ_CONTROL_SET_PROTOCOL:
-                    self.protocol = wValue
+                    self.report_protocol = wValue
                 elif bRequest == _REQ_CONTROL_SET_REPORT:
                     report_id = wValue & 0xFF
                     report_type = wValue >> 8
