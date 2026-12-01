@@ -1,3 +1,3 @@
-metadata(version="1.0.1")
+metadata(version="1.0.2")
 
 module("gzip.py")
