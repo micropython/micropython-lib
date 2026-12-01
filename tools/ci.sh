@@ -70,6 +70,7 @@ function ci_package_tests_run {
         python-stdlib/functools/test_partial.py \
         python-stdlib/functools/test_reduce.py \
         python-stdlib/functools/test_cache.py \
+        python-stdlib/gzip/test_gzip.py \
         python-stdlib/heapq/test_heapq.py \
         python-stdlib/hmac/test_hmac.py \
         python-stdlib/itertools/test_itertools.py \
