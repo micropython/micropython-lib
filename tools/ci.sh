@@ -50,11 +50,43 @@ function ci_package_tests_setup_lib {
     $CP -r python-stdlib/unittest/unittest "${VIRTUAL_ENV}/lib/"
     $CP -r python-stdlib/unittest-discover/unittest "${VIRTUAL_ENV}/lib/"
     $CP unix-ffi/ffilib/ffilib.py "${VIRTUAL_ENV}/lib/"
+    ci_package_tests_setup_typing
     tree "${VIRTUAL_ENV}"
+}
+
+# Stage typing-related modules separately so they do not affect other package tests.
+function ci_package_tests_setup_typing {
+    mkdir -p "${VIRTUAL_ENV}/typing-lib"
+    $CP python-stdlib/typing/typing.py "${VIRTUAL_ENV}/typing-lib/"
+    $CP python-stdlib/typing_extensions/typing_extensions.py "${VIRTUAL_ENV}/typing-lib/"
+    $CP python-stdlib/abc/abc.py "${VIRTUAL_ENV}/typing-lib/"
+    $CP python-stdlib/__future__/__future__.py "${VIRTUAL_ENV}/typing-lib/"
+    $CP -r python-stdlib/collections/collections "${VIRTUAL_ENV}/typing-lib/"
+    $CP -r python-stdlib/collections-abc/collections "${VIRTUAL_ENV}/typing-lib/"
+}
+
+# Run typing-related package tests with the staged modules enabled only for each command.
+function ci_package_tests_typing_run {
+    for path in \
+        python-stdlib/typing \
+        python-stdlib/typing_extensions \
+        python-stdlib/abc \
+        python-stdlib/collections \
+        python-stdlib/collections-abc \
+        python-stdlib/__future__ \
+        ; do
+        # Discover from the root so split packages do not shadow the installed modules.
+        MICROPYPATH="${VIRTUAL_ENV}/typing-lib:${MICROPYPATH}" \
+            "${MICROPYTHON}" -m unittest discover -s "$path"
+        if [ $? -ne 0 ]; then false; return; fi
+    done
 }
 
 function ci_package_tests_run {
     export MICROPYPATH
+    ci_package_tests_typing_run
+    if [ $? -ne 0 ]; then false; return; fi
+
     for test in \
         micropython/drivers/storage/sdcard/sdtest.py \
         micropython/umqtt.simple/test_umqtt_simple.py \
