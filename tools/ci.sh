@@ -70,6 +70,7 @@ function ci_package_tests_run {
         python-stdlib/functools/test_partial.py \
         python-stdlib/functools/test_reduce.py \
         python-stdlib/functools/test_cache.py \
+        python-stdlib/gzip/test_gzip.py \
         python-stdlib/heapq/test_heapq.py \
         python-stdlib/hmac/test_hmac.py \
         python-stdlib/itertools/test_itertools.py \
@@ -78,6 +79,7 @@ function ci_package_tests_run {
         python-stdlib/pickle/test_pickle.py \
         python-stdlib/pprint/test_pprint.py \
         python-stdlib/string/test_translate.py \
+        python-stdlib/zlib/test_zlib.py \
         python-stdlib/unittest/tests/exception.py \
         unix-ffi/gettext/test_gettext.py \
         unix-ffi/pwd/test_getpwnam.py \

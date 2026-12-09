@@ -26,14 +26,14 @@ def _decode_wbits(wbits, decompress):
 
 if hasattr(deflate.DeflateIO, "write"):
 
-    def compress(data, wbits=_MAX_WBITS):
+    def compress(data, /, wbits=_MAX_WBITS):
         f = io.BytesIO()
         with deflate.DeflateIO(f, *_decode_wbits(wbits, False)) as g:
             g.write(data)
         return f.getvalue()
 
 
-def decompress(data, wbits=_MAX_WBITS):
+def decompress(data, /, wbits=_MAX_WBITS):
     f = io.BytesIO(data)
     with deflate.DeflateIO(f, *_decode_wbits(wbits, True)) as g:
         return g.read()
