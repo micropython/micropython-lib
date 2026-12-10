@@ -58,8 +58,19 @@ def _central_irq(event, data):
         addr_type, addr, adv_type, rssi, adv_data = data
         if not _active_scanner:
             return
-        _active_scanner._queue.append((addr_type, bytes(addr), adv_type, rssi, bytes(adv_data)))
-        _active_scanner._event.set()
+        try:
+            _active_scanner._queue.append(
+                (addr_type, bytes(addr), adv_type, rssi, bytes(adv_data))
+            )
+            _active_scanner._event.set()
+        except MemoryError:
+            # Appending to _active_scanner queue may result in MemoryError
+            # (growing list storage, or allocating large adv_data bytes). Raising
+            # from here would disable BLE.irq, so instead log the error and continue.
+            #
+            # If you see this log line, either you have a lot of BLE scan results or something
+            # else in your program is starving the asyncio task which processes these.
+            log_error("scan result lost due to MemoryError")
     elif event == _IRQ_SCAN_DONE:
         if not _active_scanner:
             return
