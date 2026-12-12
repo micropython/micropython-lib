@@ -6,6 +6,10 @@ class MQTTException(Exception):
     pass
 
 
+def _as_bytes(s):
+    return s.encode() if isinstance(s, str) else s
+
+
 def _encode_len(pkt, sz):
     i = 1
     while sz > 0x7F:
@@ -30,7 +34,7 @@ class MQTTClient:
     ):
         if port == 0:
             port = 8883 if ssl else 1883
-        self.client_id = client_id
+        self.client_id = _as_bytes(client_id)
         self.sock = None
         self.server = server
         self.port = port
@@ -38,8 +42,8 @@ class MQTTClient:
         self.ssl_params = ssl_params
         self.pid = 0
         self.cb = None
-        self.user = user
-        self.pswd = password
+        self.user = _as_bytes(user)
+        self.pswd = _as_bytes(password)
         self.keepalive = keepalive
         self.lw_topic = None
         self.lw_msg = None
@@ -66,8 +70,8 @@ class MQTTClient:
     def set_last_will(self, topic, msg, retain=False, qos=0):
         assert 0 <= qos <= 2
         assert topic
-        self.lw_topic = topic
-        self.lw_msg = msg
+        self.lw_topic = _as_bytes(topic)
+        self.lw_msg = _as_bytes(msg)
         self.lw_qos = qos
         self.lw_retain = retain
 
@@ -129,6 +133,8 @@ class MQTTClient:
         self.sock.write(b"\xc0\0")
 
     def publish(self, topic, msg, retain=False, qos=0):
+        topic = _as_bytes(topic)
+        msg = _as_bytes(msg)
         pkt = bytearray(b"\x30\0\0\0")
         pkt[0] |= qos << 1 | retain
         sz = 2 + len(topic) + len(msg)
@@ -158,6 +164,7 @@ class MQTTClient:
             assert 0
 
     def _send_subunsub(self, topic, typ, ack_op, ack_n, qos=0):
+        topic = _as_bytes(topic)
         pkt = bytearray(4)
         pkt[0] = typ
         self.pid += 1
