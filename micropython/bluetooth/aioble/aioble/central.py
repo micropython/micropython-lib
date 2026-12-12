@@ -58,8 +58,15 @@ def _central_irq(event, data):
         addr_type, addr, adv_type, rssi, adv_data = data
         if not _active_scanner:
             return
-        _active_scanner._queue.append((addr_type, bytes(addr), adv_type, rssi, bytes(adv_data)))
-        _active_scanner._event.set()
+        try:
+            _active_scanner._queue.append(
+                (addr_type, bytes(addr), adv_type, rssi, bytes(adv_data))
+            )
+            _active_scanner._event.set()
+        except MemoryError:
+            # Growing the _active_scanner queue (doubling the list) may result in a MemoryError.
+            # Raising from here would disable BLE.irq, so log the error and continue.
+            log_error("scan result lost due to MemoryError")
     elif event == _IRQ_SCAN_DONE:
         if not _active_scanner:
             return
