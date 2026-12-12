@@ -23,7 +23,7 @@ class MouseInterface(HIDInterface):
         self._r = False  # Right button
         self._buf = bytearray(3)
 
-    def send_report(self, dx=0, dy=0):
+    def send_report(self, dx=0, dy=0, timeout_ms=100):
         b = 0
         if self._l:
             b |= 1 << 0
@@ -33,18 +33,15 @@ class MouseInterface(HIDInterface):
             b |= 1 << 2
 
         # Wait for any pending report to be sent to the host
-        # before updating contents of _buf.
-        #
-        # This loop can be removed if you don't care about possibly missing a
-        # transient report, the final report buffer contents will always be the
-        # last one sent to the host (it just might lose one of the ones in the
-        # middle).
-        while self.busy():
-            machine.idle()
+        # before updating contents of _buf. (Host may never respond -
+        # if not enumerated, mouse-free boot environment, etc.)
+        ok = self.wait_idle(timeout_ms)
 
+        # update the contents of _buf regardless, even if the endpoint
+        # is still busy this means the latest result will be sent to the host
         struct.pack_into("Bbb", self._buf, 0, b, dx, dy)
 
-        return super().send_report(self._buf)
+        return ok and super().send_report(self._buf)
 
     def click_left(self, down=True):
         self._l = down

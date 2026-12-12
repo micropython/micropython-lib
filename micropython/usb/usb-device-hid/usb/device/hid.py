@@ -116,17 +116,25 @@ class HIDInterface(Interface):
         # Returns True if the interrupt endpoint is busy (i.e. existing transfer is pending)
         return self.is_open() and self.xfer_pending(self._int_ep)
 
+    def wait_idle(self, timeout_ms=100):
+        # Waits up to timeout_ms milliseconds for self.busy() to return False.
+        #
+        # Returns True if idle, and False if timed out.
+        start = time.ticks_ms()
+        while self.busy():
+            if time.ticks_diff(time.ticks_ms(), start) >= timeout_ms:
+                return False
+            machine.idle()
+        return True
+
     def send_report(self, report_data, timeout_ms=100):
         # Helper function to send a HID report in the typical USB interrupt
         # endpoint associated with a HID interface.
         #
         # Returns True if successful, False if HID device is not active or timeout
         # is reached without being able to queue the report for sending.
-        deadline = time.ticks_add(time.ticks_ms(), timeout_ms)
-        while self.busy():
-            if time.ticks_diff(deadline, time.ticks_ms()) <= 0:
-                return False
-            machine.idle()
+        if not self.wait_idle(timeout_ms):
+            return False
         if not self.is_open():
             return False
         self.submit_xfer(self._int_ep, report_data)
