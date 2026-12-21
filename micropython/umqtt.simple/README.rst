@@ -18,14 +18,12 @@ API design
 
 Based on the requirements above, there are following API traits:
 
-* All data related to MQTT messages is encoded as bytes. This includes
-  both message content AND topic names (even though MQTT spec states
-  that topic name is UTF-8 encoded). The reason for this is simple:
-  what is received over network socket is binary data (bytes) and
-  it would require extra step to convert that to a string, spending
-  memory on that. Note that this applies only to topic names (because
-  they can be both sent and received). Other parameters specified by
-  MQTT as UTF-8 encoded (e.g. ClientID) are accepted as strings.
+* Outgoing topic names, message content, client ID, username, password,
+  and last-will topic and message accept strings or bytes. Strings are
+  encoded as UTF-8 before calculating MQTT packet lengths. Bytes are
+  sent unchanged, allowing binary message content and passwords.
+  Received topic names and message content are always bytes: decoding
+  them would require an extra step and additional memory.
 * Subscribed messages are delivered via a callback. This is to avoid
   using a queue for subscribed messages, as otherwise they may be
   received at any time (including when client expects other type
