@@ -1,4 +1,5 @@
 import io
+import os
 import sys
 
 SERVER_RESPONSE_200_OK = b"HTTP/1.1 200 OK\r\n\r\n"
@@ -42,6 +43,48 @@ class socket:
 
 
 sys.modules["socket"] = socket
+
+
+class SSLContext:
+    def __init__(self, protocol=None):
+        self.protocol = protocol
+        self.verify_mode = None
+        self.cadata = None
+        self.wrapped = []
+
+    def load_verify_locations(self, cadata):
+        if tls.load_error:
+            raise tls.load_error
+        self.cadata = cadata
+
+    def wrap_socket(self, sock, server_hostname=None):
+        if tls.wrap_error:
+            raise tls.wrap_error
+        self.wrapped.append(server_hostname)
+        return sock
+
+
+class tls:
+    PROTOCOL_TLS_CLIENT = 0
+    CERT_NONE = 0
+    CERT_REQUIRED = 2
+    contexts = []
+    load_error = None
+    wrap_error = None
+
+    @staticmethod
+    def SSLContext(protocol):
+        context = SSLContext(protocol)
+        tls.contexts.append(context)
+        return context
+
+
+sys.modules["tls"] = tls
+
+CA_FILE = "test_requests_ca.pem"
+CA_DATA = b"-----BEGIN CERTIFICATE-----\n"
+with open(CA_FILE, "wb") as f:
+    f.write(CA_DATA)
 # ruff: noqa: E402
 import requests
 
@@ -296,6 +339,171 @@ def test_raw_readinto_content_length():
     socket.socket = lambda *a, **k: Socket()
 
 
+def test_https_without_verify_skips_verification():
+    tls.contexts.clear()
+
+    requests.request("GET", "https://example.com")
+
+    assert len(tls.contexts) == 1
+    assert tls.contexts[0].verify_mode == tls.CERT_NONE
+    assert tls.contexts[0].cadata is None
+    assert tls.contexts[0].wrapped == ["example.com"]
+
+
+def test_verify_loads_the_ca_file():
+    tls.contexts.clear()
+
+    requests.get("https://example.com:8443/x", verify=CA_FILE)
+
+    assert len(tls.contexts) == 1
+    assert tls.contexts[0].verify_mode == tls.CERT_REQUIRED
+    assert tls.contexts[0].cadata == CA_DATA
+    assert tls.contexts[0].wrapped == ["example.com"]
+
+
+def test_verify_true_is_not_implemented():
+    made = []
+    socket.socket = lambda *a, **k: made.append(1) or Socket()
+
+    try:
+        requests.get("https://example.com", verify=True)
+    except NotImplementedError:
+        pass
+    else:
+        assert False, "expected NotImplementedError"
+
+    assert made == []
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_verify_ignored_for_http():
+    for verify in (CA_FILE, True):
+        tls.contexts.clear()
+
+        requests.get("http://example.com", verify=verify)
+
+        assert tls.contexts == []
+
+
+def test_verify_allows_http_redirects_from_http():
+    server = iter(
+        [
+            b"HTTP/1.1 301 Moved Permanently\r\nLocation: /next\r\n\r\n",
+            SERVER_RESPONSE_200_OK,
+        ]
+    )
+    socket.socket = lambda *a, **k: Socket(next(server))
+
+    assert requests.get("http://example.com", verify=CA_FILE).status_code == 200
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_keeps_verify():
+    for status in (b"302 Found", b"307 Temporary Redirect"):
+        server = iter(
+            [
+                b"HTTP/1.1 %s\r\nLocation: https://other.example.com/next\r\n\r\n" % status,
+                SERVER_RESPONSE_200_OK,
+            ]
+        )
+        socket.socket = lambda *a, **k: Socket(next(server))
+        tls.contexts.clear()
+
+        requests.get("https://example.com", verify=CA_FILE)
+
+        assert [c.wrapped for c in tls.contexts] == [["example.com"], ["other.example.com"]]
+        assert [c.cadata for c in tls.contexts] == [CA_DATA, CA_DATA], status
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_to_http_without_verify():
+    server = iter(
+        [
+            b"HTTP/1.1 302 Found\r\nLocation: http://example.com/next\r\n\r\n",
+            SERVER_RESPONSE_200_OK,
+        ]
+    )
+    socket.socket = lambda *a, **k: Socket(next(server))
+
+    assert requests.get("https://example.com").status_code == 200
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_ca_file_errors_open_no_socket():
+    made = []
+    socket.socket = lambda *a, **k: made.append(1) or Socket()
+
+    # A file that can't be read raises OSError, and one that isn't a
+    # certificate ValueError.
+    for path, load_error, exc_type in (
+        ("test_requests_missing.pem", None, OSError),
+        (CA_FILE, ValueError("invalid cert"), ValueError),
+    ):
+        tls.load_error = load_error
+        try:
+            requests.get("https://example.com", verify=path)
+        except exc_type:
+            pass
+        else:
+            assert False, "expected %s" % exc_type
+
+    assert made == []
+
+    tls.load_error = None
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_errors_close_the_socket():
+    # A failed verification raises ValueError, and running out of memory MemoryError.
+    for exc in (ValueError("certificate verify failed"), MemoryError()):
+        sock = Socket()
+        closed = []
+        sock.close = lambda: closed.append(True)
+        socket.socket = lambda *a, **k: sock
+        tls.wrap_error = exc
+
+        try:
+            requests.get("https://example.com", verify=CA_FILE)
+        except type(exc):
+            pass
+        else:
+            assert False, "expected %s" % type(exc)
+
+        assert closed == [True], type(exc)
+
+    tls.wrap_error = None
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_verify_refuses_a_redirect_to_http():
+    first = Socket(b"HTTP/1.1 302 Found\r\nLocation: http://example.com/next\r\n\r\n")
+    closed = []
+    first.close = lambda: closed.append(True)
+    made = []
+
+    def make(*a, **k):
+        made.append(1)
+        return first
+
+    socket.socket = make
+
+    try:
+        requests.get("https://example.com", verify=CA_FILE)
+    except ValueError:
+        pass
+    else:
+        assert False, "expected ValueError"
+
+    assert closed == [True]
+    assert made == [1]
+
+    socket.socket = lambda *a, **k: Socket()
+
+
 def test_redirect_absolute():
     server = iter(
         [
@@ -379,6 +587,16 @@ test_post_data_str()
 test_post_data_str_unicode()
 test_post_data_bytes()
 test_post_chunked_data()
+test_https_without_verify_skips_verification()
+test_verify_loads_the_ca_file()
+test_verify_true_is_not_implemented()
+test_verify_ignored_for_http()
+test_verify_allows_http_redirects_from_http()
+test_redirect_keeps_verify()
+test_redirect_to_http_without_verify()
+test_ca_file_errors_open_no_socket()
+test_errors_close_the_socket()
+test_verify_refuses_a_redirect_to_http()
 test_overwrite_get_headers()
 test_overwrite_post_json_headers()
 test_overwrite_post_chunked_data_headers()
@@ -394,3 +612,5 @@ test_redirect_relative()
 test_chunked_response_lowercase_header()
 test_redirect_lowercase_location()
 test_content_length_lowercase_header()
+
+os.remove(CA_FILE)

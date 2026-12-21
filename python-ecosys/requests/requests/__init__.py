@@ -93,6 +93,7 @@ def request(
     auth=None,
     timeout=None,
     parse_headers=True,
+    verify=False,
 ):
     if headers is None:
         headers = {}
@@ -143,18 +144,29 @@ def request(
     if parse_headers is not False:
         resp_d = {}
 
+    if proto == "https:":
+        if verify is True:
+            # As in CPython requests, True would verify against a default store
+            # of root certificates, which MicroPython doesn't have.
+            raise NotImplementedError("verify=True; pass the path of a CA file")
+        # Set up the context before opening the socket, so that a CA file that
+        # fails to load leaves nothing to close.
+        context = tls.SSLContext(tls.PROTOCOL_TLS_CLIENT)
+        context.verify_mode = tls.CERT_NONE
+        if verify:
+            context.verify_mode = tls.CERT_REQUIRED
+            with open(verify, "rb") as f:
+                context.load_verify_locations(f.read())
+
     s = socket.socket(ai[0], socket.SOCK_STREAM, ai[2])
 
-    if timeout is not None:
-        # Note: settimeout is not supported on all platforms, will raise
-        # an AttributeError if not available.
-        s.settimeout(timeout)
-
     try:
+        if timeout is not None:
+            # Note: settimeout is not supported on all platforms, will raise
+            # an AttributeError if not available.
+            s.settimeout(timeout)
         s.connect(ai[-1])
         if proto == "https:":
-            context = tls.SSLContext(tls.PROTOCOL_TLS_CLIENT)
-            context.verify_mode = tls.CERT_NONE
             s = context.wrap_socket(s, server_hostname=host)
         s.write(b"%s /%s HTTP/1.1\r\n" % (method, path))
 
@@ -245,18 +257,23 @@ def request(
                     remaining = int(v)
             else:
                 parse_headers(l, resp_d)
-    except OSError:
+    except:
+        # Close the socket whatever went wrong: a certificate that fails
+        # verification raises ValueError, and running out of memory MemoryError.
         s.close()
         raise
 
     if redirect:
         s.close()
+        if verify and proto == "https:" and not redirect.startswith("https:"):
+            # A verified request never continues unencrypted.
+            raise ValueError("verify: redirect to " + redirect)
         # Use the host specified in the redirect URL, as it may not be the same as the original URL.
         headers.pop("Host", None)
         if status in [301, 302, 303]:
-            return request("GET", redirect, None, None, headers, stream)
+            return request("GET", redirect, None, None, headers, stream, verify=verify)
         else:
-            return request(method, redirect, data, json, headers, stream)
+            return request(method, redirect, data, json, headers, stream, verify=verify)
     else:
         if chunked:
             resp = Response(BodyStream(s, -1))
