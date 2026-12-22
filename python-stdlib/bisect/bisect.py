@@ -1,6 +1,26 @@
 """Bisection algorithms."""
 
 
+def _process(a, x, r, lo=0, hi=None):
+    if lo < 0:
+        raise ValueError("lo must be non-negative")
+    if hi is None:
+        hi = len(a)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if r:
+            if x < a[mid]:
+                hi = mid
+            else:
+                lo = mid + 1
+        else:
+            if a[mid] < x:
+                lo = mid + 1
+            else:
+                hi = mid
+    return lo, x
+
+
 def insort_right(a, x, lo=0, hi=None):
     """Insert item x in list a, and keep it sorted assuming a is sorted.
 
@@ -10,17 +30,7 @@ def insort_right(a, x, lo=0, hi=None):
     slice of a to be searched.
     """
 
-    if lo < 0:
-        raise ValueError("lo must be non-negative")
-    if hi is None:
-        hi = len(a)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if x < a[mid]:
-            hi = mid
-        else:
-            lo = mid + 1
-    a.insert(lo, x)
+    a.insert(*_process(a, x, True, lo, hi))
 
 
 insort = insort_right  # backward compatibility
@@ -37,17 +47,7 @@ def bisect_right(a, x, lo=0, hi=None):
     slice of a to be searched.
     """
 
-    if lo < 0:
-        raise ValueError("lo must be non-negative")
-    if hi is None:
-        hi = len(a)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if x < a[mid]:
-            hi = mid
-        else:
-            lo = mid + 1
-    return lo
+    return _process(a, x, True, lo, hi)[0]
 
 
 bisect = bisect_right  # backward compatibility
@@ -62,17 +62,7 @@ def insort_left(a, x, lo=0, hi=None):
     slice of a to be searched.
     """
 
-    if lo < 0:
-        raise ValueError("lo must be non-negative")
-    if hi is None:
-        hi = len(a)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if a[mid] < x:
-            lo = mid + 1
-        else:
-            hi = mid
-    a.insert(lo, x)
+    a.insert(*_process(a, x, False, lo, hi))
 
 
 def bisect_left(a, x, lo=0, hi=None):
@@ -86,17 +76,7 @@ def bisect_left(a, x, lo=0, hi=None):
     slice of a to be searched.
     """
 
-    if lo < 0:
-        raise ValueError("lo must be non-negative")
-    if hi is None:
-        hi = len(a)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if a[mid] < x:
-            lo = mid + 1
-        else:
-            hi = mid
-    return lo
+    return _process(a, x, False, lo, hi)[0]
 
 
 # Overwrite above definitions with a fast C implementation
