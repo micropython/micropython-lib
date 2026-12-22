@@ -87,6 +87,7 @@ class _Device:
         self._cb_thread = None  # Thread currently running endpoint callback
         self._cb_ep = None  # Endpoint number currently running callback
         self._usbd = machine.USBDevice()  # low-level API
+        self._device_control_xfer = None
 
     def init(self, *itfs, **kwargs):
         # Helper function to configure the USB device and activate it in a single call
@@ -111,9 +112,16 @@ class _Device:
         config_str=None,
         max_power_ma=None,
         remote_wakeup=False,
+        desc_bos=None,
+        device_control_xfer=None,
     ):
         # Configure the USB device with a set of interfaces, and optionally reconfiguring the
         # device and configuration descriptor fields
+        #
+        # desc_bos is a complete BOS descriptor. device_control_xfer(stage, request) is called
+        # for device-recipient vendor requests; it returns None to fall through to the
+        # interfaces, or the same results as Interface.on_device_control_xfer(). Both need
+        # firmware with USBDevice.config(desc_bos=..., vendor_control=...) support.
 
         _usbd = self._usbd
 
@@ -147,7 +155,7 @@ class _Device:
             FMT,
             f[0],  # bLength
             f[1],  # bDescriptorType
-            f[2],  # bcdUSB
+            max(f[2], 0x0210) if desc_bos is not None else f[2],  # bcdUSB, BOS needs > 2.0
             device_class,  # bDeviceClass
             device_subclass,  # bDeviceSubClass
             device_protocol,  # bDeviceProtocol
@@ -233,6 +241,13 @@ class _Device:
             max_power_ma,
         )
 
+        options = {}
+        if desc_bos is not None:
+            options["desc_bos"] = desc_bos
+        if device_control_xfer is not None:
+            options["vendor_control"] = True
+        self._device_control_xfer = device_control_xfer
+
         _usbd.config(
             desc_dev,
             desc.b,
@@ -241,6 +256,7 @@ class _Device:
             self._reset_cb,
             self._control_xfer_cb,
             self._xfer_cb,
+            **options,
         )
 
     def active(self, *optional_value):
@@ -356,6 +372,12 @@ class _Device:
         wIndex = request[4] + (request[5] << 8)
         recipient, _, _ = split_bmRequestType(request[0])
 
+        if recipient == _REQ_RECIPIENT_DEVICE and (request[0] & 0x60) == 0x40:
+            if self._device_control_xfer:
+                result = self._device_control_xfer(stage, request)
+                if result is not None:
+                    return result
+
         itf = None
         result = None
 
@@ -374,6 +396,8 @@ class _Device:
                 result = itf.on_endpoint_control_xfer(stage, request)
 
         if not itf:
+            if (request[0] & 0x60) == 0x40:
+                return False  # Unhandled vendor request
             # At time this code was written, only the control transfers shown
             # above are passed to the class driver callback. See
             # invoke_class_control() in tinyusb usbd.c
