@@ -1,0 +1,10 @@
+{
+  "urls": [
+    ["mpyprof/mpyprof.py", "mpyprof/mpyprof.py"],
+    ["mpyprof/app_message.py", "mpyprof/app_message.py"],
+    ["mpyprof/log.py", "mpyprof/log.py"],
+    ["mpyprof/queue.py", "mpyprof/queue.py"]
+  ],
+  "deps": [
+  ]
+}
