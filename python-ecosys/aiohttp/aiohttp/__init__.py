@@ -269,10 +269,9 @@ class ClientSession:
         return self.request("OPTIONS", url, **kwargs)
 
     def ws_connect(self, url, ssl=None):
-        return _WSRequestContextManager(self, self._ws_connect(url, ssl=ssl))
+        return _WSRequestContextManager(self._ws_connect(url, ssl=ssl))
 
     async def _ws_connect(self, url, ssl=None):
         ws_client = WebSocketClient(self._base_headers.copy())
         await ws_client.connect(url, ssl=ssl, handshake_request=self.request_raw)
-        self._reader = ws_client.reader
         return ClientWebSocketResponse(ws_client)

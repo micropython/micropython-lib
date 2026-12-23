@@ -60,6 +60,7 @@ function ci_package_tests_run {
         micropython/umqtt.simple/test_umqtt_simple.py \
         micropython/net/ntptime/test_ntptime.py \
         micropython/xmltok/test_xmltok.py \
+        python-ecosys/aiohttp/test_ws.py \
         python-ecosys/requests/test_requests.py \
         python-stdlib/argparse/test_argparse.py \
         python-stdlib/base64/test_base64.py \
