@@ -261,13 +261,14 @@ class ClientWebSocketResponse:
 
 
 class _WSRequestContextManager:
-    def __init__(self, client, request_co):
+    def __init__(self, request_co):
         self.reqco = request_co
-        self.client = client
 
     async def __aenter__(self):
-        return await self.reqco
+        response = await self.reqco
+        self.reader = response.ws.reader
+        return response
 
     async def __aexit__(self, *args):
-        await self.client._reader.aclose()
+        await self.reader.aclose()
         return await asyncio.sleep(0)
