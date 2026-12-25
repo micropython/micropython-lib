@@ -99,34 +99,32 @@ class TestCase:
     def assertAlmostEqual(self, x, y, places=None, msg=None, delta=None):
         if x == y:
             return
-        if delta is not None and places is not None:
-            raise TypeError("specify delta or places not both")
-
         if delta is not None:
+            if places is not None:
+                raise TypeError("specify delta or places not both")
             if abs(x - y) <= delta:
                 return
             raise AssertionError(msg or "%r != %r within %r delta" % (x, y, delta))
-        else:
-            if places is None:
-                places = 7
-            if round(abs(y - x), places) == 0:
-                return
-            raise AssertionError(msg or "%r != %r within %r places" % (x, y, places))
+
+        if places is None:
+            places = 7
+        if round(abs(y - x), places) == 0:
+            return
+        raise AssertionError(msg or "%r != %r within %r places" % (x, y, places))
 
     def assertNotAlmostEqual(self, x, y, places=None, msg=None, delta=None):
-        if delta is not None and places is not None:
-            raise TypeError("specify delta or places not both")
-
         if delta is not None:
+            if places is not None:
+                raise TypeError("specify delta or places not both")
             if not (x == y) and abs(x - y) > delta:
                 return
             raise AssertionError(msg or "%r == %r within %r delta" % (x, y, delta))
-        else:
-            if places is None:
-                places = 7
-            if not (x == y) and round(abs(y - x), places) != 0:
-                return
-            raise AssertionError(msg or "%r == %r within %r places" % (x, y, places))
+
+        if places is None:
+            places = 7
+        if not (x == y) and round(abs(y - x), places) != 0:
+            return
+        raise AssertionError(msg or "%r == %r within %r places" % (x, y, places))
 
     def assertIs(self, x, y, msg=None):
         if not x is y:
@@ -224,9 +222,9 @@ class TestSuite:
     def _load_module(self, mod):
         for tn in dir(mod):
             c = getattr(mod, tn)
-            if isinstance(c, object) and isinstance(c, type) and issubclass(c, TestCase):
-                self.addTest(c)
-            elif tn.startswith("test") and callable(c):
+            if (isinstance(c, object) and isinstance(c, type) and issubclass(c, TestCase)) or (
+                tn.startswith("test") and callable(c)
+            ):
                 self.addTest(c)
 
 
@@ -239,12 +237,12 @@ class TestRunner:
         print("----------------------------------------------------------------------")
         print("Ran %d tests\n" % res.testsRun)
         if res.failuresNum > 0 or res.errorsNum > 0:
-            print("FAILED (failures=%d, errors=%d)" % (res.failuresNum, res.errorsNum))
+            msg = "FAILED (failures=%d, errors=%d)" % (res.failuresNum, res.errorsNum)
         else:
             msg = "OK"
             if res.skippedNum > 0:
                 msg += " (skipped=%d)" % res.skippedNum
-            print(msg)
+        print(msg)
 
         return res
 
@@ -283,7 +281,8 @@ class TestResult:
 
     def __repr__(self):
         # Format is compatible with CPython.
-        return "<unittest.result.TestResult run=%d errors=%d failures=%d>" % (
+        return "<unittest.result.%s run=%d errors=%d failures=%d>" % (
+            self.__class__.__name__,
             self.testsRun,
             self.errorsNum,
             self.failuresNum,
@@ -384,9 +383,8 @@ def _run_suite(c, test_result: TestResult, suite_name=""):
         for name in dir(o):
             if name.startswith("test"):
                 m = getattr(o, name)
-                if not callable(m):
-                    continue
-                run_one(m)
+                if callable(m):
+                    run_one(m)
 
         if callable(o):
             name = o.__name__
