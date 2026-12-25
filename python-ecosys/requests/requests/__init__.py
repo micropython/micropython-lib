@@ -21,20 +21,19 @@ class BodyStream:
 
     def readinto(self, buf):
         s = self._sock
-        if self._remaining <= 0:
-            if self._remaining == 0:
-                return 0
+        if not self._remaining:
+            return 0
+        if self._remaining < 0:
             self._remaining = int(s.readline().split(b";")[0], 16)
-            if self._remaining == 0:
-                while True:
-                    l = s.readline()
-                    if not l or l == b"\r\n":
-                        return 0
+            while not self._remaining:
+                l = s.readline()
+                if not l or l == b"\r\n":
+                    return 0
         if len(buf) > self._remaining:
             buf = memoryview(buf)[: self._remaining]
         got = s.readinto(buf)
         if not got:
-            raise ValueError("Connection closed before body complete")
+            raise ValueError("connection closed before body complete")
         self._remaining -= got
         if self._remaining == 0 and self._chunk:
             s.readline()
@@ -94,11 +93,7 @@ def request(
     timeout=None,
     parse_headers=True,
 ):
-    if headers is None:
-        headers = {}
-    else:
-        headers = headers.copy()
-
+    headers = (headers or {}).copy()
     redirect = None  # redirection url, None means no redirection
     chunked_data = data and getattr(data, "__next__", None) and not getattr(data, "__len__", None)
 
@@ -122,22 +117,18 @@ def request(
 
         port = 443
     else:
-        raise ValueError("Unsupported protocol: " + proto)
+        raise ValueError("unsupported protocol: " + proto)
 
-    if "?" in host:
-        host, _path = host.split("?", 1)
-        path = "?" + _path + path
-
-    if "#" in host:
-        host, _path = host.split("#", 1)
-        path = "#" + _path + path
+    for splitter in "?#":
+        host, *_path = host.split(splitter, 1)
+        if _path:
+            path = splitter + _path[0] + path
 
     if ":" in host:
         host, port = host.split(":", 1)
         port = int(port)
 
-    ai = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
-    ai = ai[0]
+    ai = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)[0]
 
     resp_d = None
     if parse_headers is not False:
@@ -194,7 +185,7 @@ def request(
 
         if data:
             if chunked_data:
-                if headers.get("Transfer-Encoding", None) == "chunked":
+                if headers.get("Transfer-Encoding") == "chunked":
                     for chunk in data:
                         s.write(b"%x\r\n" % len(chunk))
                         s.write(chunk)
@@ -206,16 +197,12 @@ def request(
             else:
                 s.write(data)
 
-        l = s.readline()
-        # print(l)
-        l = l.split(None, 2)
+        l = s.readline().split(None, 2)
         if len(l) < 2:
             # Invalid response
             raise ValueError("HTTP error: BadStatusLine:\n%s" % l)
         status = int(l[1])
-        reason = ""
-        if len(l) > 2:
-            reason = l[2].rstrip()
+        reason = l[2].rstrip() if len(l) > 2 else ""
         remaining = None
         chunked = False
         while True:
@@ -225,15 +212,13 @@ def request(
             # print(l)
             lowerl = l.lower()
             if lowerl.startswith(b"transfer-encoding:"):
-                if b"chunked" in l:
-                    chunked = True
-            elif lowerl.startswith(b"location:") and not 200 <= status <= 299:
-                if status in [301, 302, 303, 307, 308]:
-                    redirect = str(l[10:-2], "utf-8")
-                    if redirect.startswith("/"):
-                        redirect = proto + "//" + host + ":" + str(port) + redirect
-                else:
-                    raise NotImplementedError("Redirect %d not yet supported" % status)
+                chunked = b"chunked" in l
+            elif lowerl.startswith(b"location:") and (status < 200 or status > 299):
+                if status not in [301, 302, 303, 307, 308]:
+                    raise NotImplementedError("redirect %d not yet supported" % status)
+                redirect = str(l[10:-2], "utf-8")
+                if redirect.startswith("/"):
+                    redirect = proto + "//" + host + ":" + str(port) + redirect
             if parse_headers is False:
                 pass
             elif parse_headers is True:
@@ -253,22 +238,23 @@ def request(
         s.close()
         # Use the host specified in the redirect URL, as it may not be the same as the original URL.
         headers.pop("Host", None)
-        if status in [301, 302, 303]:
-            return request("GET", redirect, None, None, headers, stream)
-        else:
-            return request(method, redirect, data, json, headers, stream)
+        return (
+            request("GET", redirect, None, None, headers, stream)
+            if status >= 301 and status <= 303
+            else request(method, redirect, data, json, headers, stream)
+        )
+
+    if chunked:
+        resp_data = BodyStream(s, -1)
+    elif remaining is not None:
+        resp_data = BodyStream(s, remaining)
     else:
-        if chunked:
-            resp = Response(BodyStream(s, -1))
-        elif remaining is not None:
-            resp = Response(BodyStream(s, remaining))
-        else:
-            resp = Response(s)
-        resp.status_code = status
-        resp.reason = reason
-        if resp_d is not None:
-            resp.headers = resp_d
-        return resp
+        resp_data = s
+    resp = Response(resp_data)
+    resp.status_code = status
+    resp.reason = reason
+    resp.headers = resp_d
+    return resp
 
 
 def head(url, **kw):
