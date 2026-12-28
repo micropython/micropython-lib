@@ -427,8 +427,9 @@ def test_redirect_keeps_verify():
 
         requests.get("https://example.com", verify=CA_FILE)
 
-        assert [c.wrapped for c in tls.contexts] == [["example.com"], ["other.example.com"]]
-        assert [c.cadata for c in tls.contexts] == [CA_DATA, CA_DATA], status
+        # The CA file is loaded once, into a context that both requests use.
+        assert [c.wrapped for c in tls.contexts] == [["example.com", "other.example.com"]]
+        assert [c.cadata for c in tls.contexts] == [CA_DATA], status
 
     socket.socket = lambda *a, **k: Socket()
 
@@ -441,8 +442,12 @@ def test_redirect_to_http_without_verify():
         ]
     )
     socket.socket = lambda *a, **k: Socket(next(server))
+    tls.contexts.clear()
 
     assert requests.get("https://example.com").status_code == 200
+
+    # The request to http mustn't use the TLS context of the one before it.
+    assert [c.wrapped for c in tls.contexts] == [["example.com"]]
 
     socket.socket = lambda *a, **k: Socket()
 

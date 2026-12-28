@@ -110,6 +110,7 @@ def request(
         formatted = str(binascii.b2a_base64(formatted)[:-1], "ascii")
         headers["Authorization"] = "Basic {}".format(formatted)
 
+    context = None  # TLS context, shared by every https request of a redirect chain
     # The first request, then up to 30 redirects, as in CPython requests.
     for _ in range(31):
         redirect = None  # redirection url, None means no redirection
@@ -146,7 +147,7 @@ def request(
         if parse_headers is not False:
             resp_d = {}
 
-        if proto == "https:":
+        if proto == "https:" and context is None:
             if verify is True:
                 # As in CPython requests, True would verify against a default store
                 # of root certificates, which MicroPython doesn't have.
