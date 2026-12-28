@@ -9,9 +9,14 @@ class Socket:
     def __init__(self, read_data=SERVER_RESPONSE_200_OK):
         self._write_buffer = io.BytesIO()
         self._read_buffer = io.BytesIO(read_data)
+        self.timeout = None
+        self.closed = False
 
     def connect(self, address):
         pass
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
 
     def write(self, buf):
         self._write_buffer.write(buf)
@@ -26,7 +31,7 @@ class Socket:
         return self._read_buffer.readinto(buf)
 
     def close(self):
-        pass
+        self.closed = True
 
 
 class socket:
@@ -576,6 +581,105 @@ def test_redirect_lowercase_location():
     socket.socket = lambda *a, **k: Socket()
 
 
+def serve(*responses):
+    # Each socket made reads the next response. Returns the sockets made.
+    sockets = []
+    responses = iter(responses)
+
+    def make(*a, **k):
+        sockets.append(Socket(next(responses)))
+        return sockets[-1]
+
+    socket.socket = make
+    return sockets
+
+
+def sent(sockets):
+    return [s._write_buffer.getvalue() for s in sockets]
+
+
+def found(location):
+    return b"HTTP/1.1 302 Found\r\nLocation: " + location + b"\r\n\r\n"
+
+
+def test_redirect_keeps_timeout_and_parse_headers():
+    sockets = serve(found(b"/next"), b"HTTP/1.1 200 OK\r\nX-Final: 1\r\n\r\n")
+    lines = []
+
+    requests.get("http://example.com", timeout=2, parse_headers=lambda l, d: lines.append(l))
+
+    assert [s.timeout for s in sockets] == [2, 2], [s.timeout for s in sockets]
+    assert lines == [b"Location: /next\r\n", b"X-Final: 1\r\n"], lines
+
+    serve(found(b"/next"), SERVER_RESPONSE_200_OK)
+    assert not hasattr(requests.get("http://example.com", parse_headers=False), "headers")
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_limit():
+    # As in CPython requests, follow at most 30 redirects.
+    loop = found(b"/loop")
+    sockets = []
+    socket.socket = lambda *a, **k: sockets.append(Socket(loop)) or sockets[-1]
+    try:
+        requests.get("http://example.com")
+    except ValueError:
+        pass
+    else:
+        assert False, "expected ValueError"
+    assert len(sockets) == 31, len(sockets)
+    assert all(s.closed for s in sockets)
+
+    sockets = serve(*([loop] * 30 + [SERVER_RESPONSE_200_OK]))
+    assert requests.get("http://example.com").status_code == 200
+    assert len(sockets) == 31, len(sockets)
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_lets_go_of_the_socket():
+    # The socket of a redirect response mustn't be kept while the redirect is
+    # followed: over TLS, each one holds memory.
+    import gc
+
+    free = []
+
+    def make(*a, **k):
+        gc.collect()
+        free.append(gc.mem_free())
+        s = Socket(SERVER_RESPONSE_200_OK if len(free) > 10 else found(b"/"))
+        s.ballast = bytearray(64000)
+        return s
+
+    socket.socket = make
+    requests.get("http://example.com")
+    assert free[0] - free[-1] < 192000, free
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_uses_the_new_host_and_headers():
+    sockets = serve(
+        found(b"http://other.example.com/next"), b"HTTP/1.1 200 OK\r\nX-Final: 1\r\n\r\n"
+    )
+    response = requests.get("http://example.com")
+    assert b"Host: other.example.com\r\n" in sent(sockets)[1], sent(sockets)[1]
+    assert response.headers == {"X-Final": "1"}, response.headers
+
+    # verify=True, ignored for http, still raises once redirected to https.
+    sockets = serve(found(b"https://example.com/next"), SERVER_RESPONSE_200_OK)
+    try:
+        requests.get("http://example.com", verify=True)
+    except NotImplementedError:
+        pass
+    else:
+        assert False, "expected NotImplementedError"
+    assert len(sockets) == 1, len(sockets)
+
+    socket.socket = lambda *a, **k: Socket()
+
+
 def test_content_length_lowercase_header():
     socket.socket = lambda *a, **k: Socket(
         read_data=b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello"
@@ -620,4 +724,8 @@ test_redirect_absolute()
 test_redirect_relative()
 test_chunked_response_lowercase_header()
 test_redirect_lowercase_location()
+test_redirect_uses_the_new_host_and_headers()
+test_redirect_keeps_timeout_and_parse_headers()
+test_redirect_limit()
+test_redirect_lets_go_of_the_socket()
 test_content_length_lowercase_header()
