@@ -110,6 +110,7 @@ def request(
         formatted = str(binascii.b2a_base64(formatted)[:-1], "ascii")
         headers["Authorization"] = "Basic {}".format(formatted)
 
+    origin = None  # scheme, host and port of the request that was redirected
     context = None  # TLS context, shared by every https request of a redirect chain
     # The first request, then up to 30 redirects, as in CPython requests.
     for _ in range(31):
@@ -139,6 +140,17 @@ def request(
         if ":" in host:
             host, port = host.split(":", 1)
             port = int(port)
+
+        # As in CPython requests, keep Authorization on a redirect only to the
+        # same scheme, host and port, or from http to https on the default ports.
+        # Cookie, given in headers, follows the same rule.
+        if (
+            origin
+            and origin != (proto, host, port)
+            and (origin, proto, port) != (("http:", host, 80), "https:", 443)
+        ):
+            headers.pop("Authorization", None)
+            headers.pop("Cookie", None)
 
         ai = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
         ai = ai[0]
@@ -181,6 +193,7 @@ def request(
                 from json import dumps
 
                 data = dumps(json)
+                json = None
 
                 if "Content-Type" not in headers:
                     headers["Content-Type"] = "application/json"
@@ -274,9 +287,14 @@ def request(
             # Use the host specified in the redirect URL, as it may not be the same as the original URL.
             headers.pop("Host", None)
             if status in [301, 302, 303]:
-                method = "GET"
-                data = json = None
+                # Follow without a body, so drop the headers describing it.
+                headers.pop("Content-Length", None)
+                headers.pop("Content-Type", None)
+                headers.pop("Transfer-Encoding", None)
+                data = None
+                method = "HEAD" if method == "HEAD" else "GET"
             url = redirect
+            origin = (proto, host, port)
         else:
             if chunked:
                 remaining = -1

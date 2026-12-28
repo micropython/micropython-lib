@@ -694,6 +694,120 @@ def test_head_has_no_body():
     socket.socket = lambda *a, **k: Socket()
 
 
+def test_redirect_auth_and_cookie_stay_on_the_same_origin():
+    # As in CPython requests, Authorization is kept only when the scheme, host
+    # and port stay the same, or from http to https on the default ports. Cookie
+    # follows the same rule.
+    for url, location, kept in (
+        ("http://example.com", b"/next", True),
+        ("http://example.com", b"http://example.com:80/next", True),
+        ("https://example.com:443", b"https://example.com/next", True),
+        ("http://example.com", b"https://example.com/next", True),
+        ("http://example.com", b"http://other.example.com/next", False),
+        ("http://example.com", b"https://other.example.com/next", False),
+        ("http://example.com", b"http://example.com:8080/next", False),
+        ("http://example.com", b"https://example.com:8443/next", False),
+        ("http://example.com:8080", b"https://example.com/next", False),
+        ("https://example.com", b"http://example.com/next", False),
+        ("https://example.com", b"https://example.com:8443/next", False),
+    ):
+        sockets = serve(found(location), SERVER_RESPONSE_200_OK)
+        requests.get(url, auth=("user", "pass"), headers={"Cookie": "id=1"})
+        first, second = sent(sockets)
+        assert b"Authorization: Basic" in first, first
+        assert b"Cookie: id=1" in first, first
+        assert (b"Authorization" in second) == kept, (url, location, second)
+        assert (b"Cookie" in second) == kept, (url, location, second)
+
+    # Each redirect is judged against the request it came from, and once
+    # dropped, Authorization stays dropped, from auth= or from headers=.
+    for kw, chain, kept in (
+        (
+            {"auth": ("user", "pass")},
+            (b"https://example.com/", b"http://example.com/"),
+            [True, True, False],
+        ),
+        (
+            {"auth": ("user", "pass")},
+            (b"http://other.example.com/", b"/again"),
+            [True, False, False],
+        ),
+        (
+            {"headers": {"Authorization": "Bearer token"}},
+            (b"http://other.example.com/", b"http://example.com/"),
+            [True, False, False],
+        ),
+    ):
+        sockets = serve(*[found(l) for l in chain] + [SERVER_RESPONSE_200_OK])
+        requests.get("http://example.com", **kw)
+        assert [b"Authorization" in s for s in sent(sockets)] == kept, (kw, chain)
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_to_get_drops_the_body_headers():
+    def chunks():
+        yield "body"
+
+    for status in (b"301", b"302", b"303"):
+        for kw in (
+            {"data": "body"},
+            {"json": {"a": 1}},
+            {"data": chunks()},
+            {"data": "body", "headers": {"Content-Type": "text/plain"}},
+        ):
+            sockets = serve(
+                b"HTTP/1.1 " + status + b" Moved\r\nLocation: /next\r\n\r\n",
+                SERVER_RESPONSE_200_OK,
+            )
+            requests.post("http://example.com", **kw)
+            second = sent(sockets)[1]
+            assert second.startswith(b"GET /next HTTP/1.1\r\n"), second
+            assert second.endswith(b"\r\n\r\n"), second
+            for name in (b"Content-Length", b"Content-Type", b"Transfer-Encoding"):
+                assert name not in second, (status, kw, second)
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_keeps_head():
+    # As in CPython requests, a 301, 302 or 303 doesn't turn HEAD into GET.
+    for status in (b"301", b"302", b"303"):
+        sockets = serve(
+            b"HTTP/1.1 " + status + b" Moved\r\nLocation: /next\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n",
+        )
+        response = requests.head("http://example.com")
+        assert sent(sockets)[1].startswith(b"HEAD /next HTTP/1.1\r\n"), sent(sockets)[1]
+        assert response.content == b"", response.content
+
+        # A body sent with the HEAD isn't sent again.
+        sockets = serve(
+            b"HTTP/1.1 " + status + b" Moved\r\nLocation: /next\r\n\r\n", SERVER_RESPONSE_200_OK
+        )
+        requests.head("http://example.com", data="body")
+        assert b"Content-Length" not in sent(sockets)[1], sent(sockets)[1]
+        assert sent(sockets)[1].endswith(b"\r\n\r\n"), sent(sockets)[1]
+
+    socket.socket = lambda *a, **k: Socket()
+
+
+def test_redirect_307_and_308_resend_json():
+    for status in (b"307", b"308"):
+        sockets = serve(
+            b"HTTP/1.1 " + status + b" Temporary Redirect\r\nLocation: /next\r\n\r\n",
+            SERVER_RESPONSE_200_OK,
+        )
+        requests.post("http://example.com", json={"a": 1})
+        first, second = sent(sockets)
+        assert second.startswith(b"POST /next HTTP/1.1\r\n"), second
+        assert b"Content-Type: application/json\r\n" in second, second
+        assert b"Content-Length: 8\r\n" in second, second
+        assert second.endswith(b'\r\n\r\n{"a": 1}'), second
+
+    socket.socket = lambda *a, **k: Socket()
+
+
 def test_content_length_lowercase_header():
     socket.socket = lambda *a, **k: Socket(
         read_data=b"HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello"
@@ -743,4 +857,8 @@ test_redirect_keeps_timeout_and_parse_headers()
 test_redirect_limit()
 test_redirect_lets_go_of_the_socket()
 test_head_has_no_body()
+test_redirect_auth_and_cookie_stay_on_the_same_origin()
+test_redirect_to_get_drops_the_body_headers()
+test_redirect_keeps_head()
+test_redirect_307_and_308_resend_json()
 test_content_length_lowercase_header()
