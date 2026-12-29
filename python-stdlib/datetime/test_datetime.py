@@ -68,6 +68,8 @@ from datetime import MAXYEAR, MINYEAR, datetime, date, time, timedelta, timezone
 import unittest
 
 
+TIMETUPLE_LEN = len(mod_time.gmtime(0))
+
 if hasattr(datetime, "EPOCH"):
     EPOCH = datetime.EPOCH
 else:
@@ -2043,13 +2045,11 @@ class Test5DateTime(unittest.TestCase):
         with LocalTz("Europe/Rome"):
             self.assertEqual(dt1.timetuple()[:8], (2002, 1, 31, 0, 0, 0, 3, 31))
 
-    @unittest.skip("broken when running with non-UTC timezone")
     def test_timetuple01(self):
-        self.assertEqual(dt27tz2.timetuple()[:8], (2010, 3, 27, 12, 0, 0, 5, 86))
+        self.assertEqual(dt27tz2.timetuple(), (2010, 3, 27, 12, 0, 0, 5, 86, 0)[:TIMETUPLE_LEN])
 
-    @unittest.skip("broken when running with non-UTC timezone")
     def test_timetuple02(self):
-        self.assertEqual(dt28tz2.timetuple()[:8], (2010, 3, 28, 12, 0, 0, 6, 87))
+        self.assertEqual(dt28tz2.timetuple(), (2010, 3, 28, 12, 0, 0, 6, 87, 1)[:TIMETUPLE_LEN])
 
     def test_timetuple03(self):
         with LocalTz("Europe/Rome"):
@@ -2061,6 +2061,14 @@ class Test5DateTime(unittest.TestCase):
         self.assertEqual(
             dt28tz2.replace(tzinfo=None).timetuple()[:8], (2010, 3, 28, 12, 0, 0, 6, 87)
         )
+
+    def test_timetuple05(self):
+        dt = datetime(2024, 8, 21, 14, 53, 39) + timedelta(seconds=81)
+        self.assertEqual(dt.timetuple(), (2024, 8, 21, 14, 55, 0, 2, 234, -1)[:TIMETUPLE_LEN])
+
+    def test_timetuple06(self):
+        dt = datetime(2024, 12, 31, 23, 59, 59, 900000, tzinfo=tz_est)
+        self.assertEqual(dt.timetuple(), (2024, 12, 31, 23, 59, 59, 1, 366, -1)[:TIMETUPLE_LEN])
 
     def test_toordinal00(self):
         self.assertEqual(datetime(1, 1, 1).toordinal(), 1)

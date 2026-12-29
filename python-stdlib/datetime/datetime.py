@@ -853,13 +853,13 @@ class datetime:
         return None if self._tz is None else self._tz.tzname(self)
 
     def timetuple(self):
-        if self._tz is None:
-            conv = _t.gmtime
-            epoch = datetime.EPOCH.replace(tzinfo=None)
-        else:
-            conv = _t.localtime
-            epoch = datetime.EPOCH
-        return conv(round((self - epoch).total_seconds()))
+        Y, M, D, h, m, s, _, _, _ = self.tuple()
+        yday = _dbm(Y, M) + D
+        result = (Y, M, D, h, m, s, self.weekday(), yday)
+        if not _HAS_ISDST:
+            return result
+        dst = self.dst()
+        return result + (-1 if dst is None else int(bool(dst)),)
 
     def toordinal(self):
         return self._d
@@ -900,4 +900,7 @@ class datetime:
         return d + t + (self._tz, self._fd)
 
 
-datetime.EPOCH = datetime(*_t.gmtime(0)[:6], tzinfo=timezone.utc)
+_epoch = _t.gmtime(0)
+_HAS_ISDST = len(_epoch) == 9
+datetime.EPOCH = datetime(*_epoch[:6], tzinfo=timezone.utc)
+del _epoch
