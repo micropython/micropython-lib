@@ -249,7 +249,6 @@ class Characteristic(BaseCharacteristic):
         if self.descriptors:
             return (self.uuid, self.flags, tuple(d._tuple() for d in self.descriptors))
         else:
-            # Workaround: v1.19 and below can't handle an empty descriptor tuple.
             return (self.uuid, self.flags)
 
     def notify(self, connection, data=None):
@@ -327,14 +326,31 @@ class Descriptor(BaseCharacteristic):
 def register_services(*services):
     ensure_active()
     _registered_characteristics.clear()
-    handles = ble.gatts_register_services(tuple(s._tuple() for s in services))
+    
+    # gatts_register_services supports passing a list of services, where each
+    # service is (uuid, characteristics_tuple). The return is a tuple of
+    # handles corresponding to the structure passed in.
+    registration = tuple(s._tuple() for s in services)
+    handles = ble.gatts_register_services(registration)
+    
     for i in range(len(services)):
         service_handles = handles[i]
         service = services[i]
-        n = 0
-        for characteristic in service.characteristics:
-            characteristic._register(service_handles[n])
-            n += 1
-            for descriptor in characteristic.descriptors:
-                descriptor._register(service_handles[n])
-                n += 1
+        
+        # In MicroPython's Bluetooth stack, gatts_register_services returns a
+        # tuple of handles, where each element is a tuple of (value_handle,
+        # ...descriptor_handles...).
+        # We need to iterate through the characteristics and their descriptors
+        # and assign the handles returned by the stack to the objects.
+        
+        for j, characteristic in enumerate(service.characteristics):
+            # The handle returned for a characteristic is a tuple:
+            # (value_handle, descriptor_handle_1, ..., descriptor_handle_n)
+            char_handles = service_handles[j]
+            
+            # The first handle is the characteristic's value handle.
+            characteristic._register(char_handles[0])
+            
+            # Remaining handles (if any) are for the descriptors.
+            for k, descriptor in enumerate(characteristic.descriptors):
+                descriptor._register(char_handles[k + 1])
