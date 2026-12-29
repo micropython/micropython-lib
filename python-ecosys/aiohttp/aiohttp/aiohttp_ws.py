@@ -11,7 +11,7 @@ import re
 import struct
 from collections import namedtuple
 
-URL_RE = re.compile(r"(wss|ws)://([A-Za-z0-9-\.]+)(?:\:([0-9]+))?(/.+)?")
+URL_RE = re.compile(r"(wss|ws)://([A-Za-z\d-\.]+)(?:\:(\d+))?(/.+)?")
 URI = namedtuple("URI", ("protocol", "hostname", "port", "path"))  # noqa: PYI024
 
 
@@ -24,15 +24,8 @@ def urlparse(uri):
         port = match.group(3)
         path = match.group(4)
 
-        if protocol == "wss":
-            if port is None:
-                port = 443
-        elif protocol == "ws":
-            if port is None:
-                port = 80
-        else:
-            raise ValueError("Scheme {} is invalid".format(protocol))
-
+        default_port = 443 if protocol == "wss" else 80
+        port = default_port if port is None else port
         return URI(protocol, host, int(port), path)
 
 
@@ -72,7 +65,7 @@ class WebSocketClient:
 
     @classmethod
     def _parse_frame_header(cls, header):
-        byte1, byte2 = struct.unpack("!BB", header)
+        byte1, byte2 = struct.unpack("BB", header)
 
         # Byte 1: FIN(1) _(1) _(1) _(1) OPCODE(4)
         fin = bool(byte1 & 0x80)
@@ -85,17 +78,16 @@ class WebSocketClient:
         return fin, opcode, mask, length
 
     def _process_websocket_frame(self, opcode, payload):
-        if opcode == self.TEXT:
-            payload = str(payload, "utf-8")
-        elif opcode == self.BINARY:
-            pass
-        elif opcode == self.CLOSE:
+        if opcode == self.CLOSE:
             # raise OSError(32, "Websocket connection closed")
             return opcode, payload
-        elif opcode == self.PING:
+        if opcode == self.PING:
             return self.PONG, payload
-        elif opcode == self.PONG:  # pragma: no branch
+        if opcode == self.PONG:  # pragma: no branch
             return None, None
+        if opcode == self.TEXT:
+            payload = str(payload, "utf-8")
+        # self.BINARY is a no-op.
         return None, payload
 
     @classmethod
@@ -108,15 +100,14 @@ class WebSocketClient:
 
         # Frame header
         # Byte 1: FIN(1) _(1) _(1) _(1) OPCODE(4)
-        byte1 = 0x80 if fin else 0
-        byte1 |= opcode
+        byte1 = (0x80 if fin else 0) | opcode
 
         # Byte 2: MASK(1) LENGTH(7)
         byte2 = 0x80 if mask else 0
 
         if length < 126:  # 126 is magic value to use 2-byte length header
             byte2 |= length
-            frame = struct.pack("!BB", byte1, byte2)
+            frame = struct.pack("BB", byte1, byte2)
 
         elif length < (1 << 16):  # Length fits in 2-bytes
             byte2 |= 126  # Magic code
@@ -130,7 +121,7 @@ class WebSocketClient:
             raise ValueError
 
         # Mask is 4 bytes
-        mask_bits = struct.pack("!I", random.getrandbits(32))
+        mask_bits = struct.pack("I", random.getrandbits(32))
         frame += mask_bits
         payload = bytes(b ^ mask_bits[i % 4] for i, b in enumerate(payload))
         return frame + payload
@@ -156,13 +147,11 @@ class WebSocketClient:
             version="HTTP/1.1",
         )
 
-        header = await self.reader.readline()
-        header = header[:-2]
+        header = (await self.reader.readline())[:-2]
         assert header.startswith(b"HTTP/1.1 101 "), header
 
         while header:
-            header = await self.reader.readline()
-            header = header[:-2]
+            header = (await self.reader.readline())[:-2]
 
     async def receive(self):
         while True:
@@ -196,9 +185,7 @@ class WebSocketClient:
         header = await self.reader.readexactly(2)
         if len(header) != 2:  # pragma: no cover
             # raise OSError(32, "Websocket connection closed")
-            opcode = self.CLOSE
-            payload = b""
-            return opcode, payload
+            return self.CLOSE, b""  # opcode, payload
         fin, opcode, has_mask, length = self._parse_frame_header(header)
         if length == 126:  # Magic number, length header is 2 bytes
             (length,) = struct.unpack("!H", await self.reader.readexactly(2))
