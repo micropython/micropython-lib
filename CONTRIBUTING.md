@@ -93,6 +93,34 @@ specific conventions and guidelines for micropython-lib:
   packages](README.md#installing-packages-from-forks) in your Pull Request
   description.
 
+### Runtime typing tests
+
+The runtime typing tests live beside `typing`, `typing_extensions`, `abc`,
+`collections`, `collections-abc`, and `__future__` in `python-stdlib`. They use
+the existing MicroPython unittest discovery runner, not the main MicroPython
+repository's test runner.
+
+To run them locally, build the Unix standard port of MicroPython, then run the
+following from the micropython-lib repository root. Set `MICROPYTHON` to the
+absolute path of your executable and use a dedicated directory for the test
+environment:
+
+```sh
+export MICROPYTHON=/absolute/path/to/ports/unix/build-standard/micropython
+export VIRTUAL_ENV=/absolute/path/to/micropython-lib-test-env
+source tools/ci.sh
+ci_package_tests_setup_lib
+ci_package_tests_typing_run
+```
+
+The setup stages the typing-related modules in a separate `typing-lib` overlay.
+Only the typing test commands use this overlay; existing package tests keep
+their normal import environment. Discovery runs from the repository root to
+avoid shadowing the complete `collections` package with its split
+`collections-abc` directory. 
+
+The tests check the MicroPython runtime behavior of the typing modules, including placeholder behavior and known MicroPython limitations.
+
 ### Module documentation
 
 Each package in micropython-lib is encouraged to include documentation in
