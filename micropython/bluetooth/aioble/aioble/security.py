@@ -30,6 +30,9 @@ _secrets = {}
 _modified = False
 _path = None
 
+# Peer secret types (as opposed to our own secrets, e.g. our IRK).
+SEC_TYPES_PEER = (1, 2, 3, 4)
+
 
 # Must call this before stack startup.
 def load_secrets(path=None):
@@ -49,6 +52,15 @@ def load_secrets(path=None):
                 _secrets[sec_type, binascii.a2b_base64(key)] = binascii.a2b_base64(value)
     except:
         log_warn("No secrets available")
+
+
+def _get_connection(key) -> DeviceConnection:
+    if not key:
+        return None
+    addr = bytes(reversed(key[-6:]))
+    for connection in DeviceConnection._connected.values():
+        if connection.device.addr == addr:
+            return connection
 
 
 # Call this whenever the secrets dict changes.
@@ -80,6 +92,7 @@ def _security_irq(event, data):
             connection.authenticated = authenticated
             connection.bonded = bonded
             connection.key_size = key_size
+            connection.pairing_in_progress = False
             # TODO: Handle failure.
             if encrypted and connection._pair_event:
                 connection._pair_event.set()
@@ -123,6 +136,11 @@ def _security_irq(event, data):
                     i += 1
             return None
         else:
+            if sec_type in SEC_TYPES_PEER:
+                if conn := _get_connection(key):
+                    log_info("encryption / pairing started", conn)
+                    conn.pairing_in_progress = True
+
             # Return the secret for this key (or None).
             key = sec_type, bytes(key)
             return _secrets.get(key, None)
